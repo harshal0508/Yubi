@@ -1,0 +1,130 @@
+"""Golden-reference Decimal bond pricing: dirty price, accrued interest, clean price."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+
+from bondengine.cashflows import CashFlow
+from bondengine.daycount import DayCountConvention, year_fraction
+from bondengine.schedule import Frequency
+
+
+@dataclass(frozen=True)
+class PriceResult:
+    """Bond valuation output in Decimal precision."""
+
+    dirty_price: Decimal
+    clean_price: Decimal
+    accrued_interest: Decimal
+    yield_to_maturity: Decimal | None = None
+
+
+def accrued_interest(
+    settlement_date: date,
+    cashflows: list[CashFlow],
+    coupon_rate: Decimal,
+    day_count: DayCountConvention | str,
+    face_value: Decimal = Decimal("100"),
+) -> Decimal:
+    """Compute accrued interest on `settlement_date` using the active period's notional.
+
+    Formula:
+        AI = notional * coupon_rate * year_fraction(accrual_start, settlement_date, day_count)
+    Returns 0 on coupon/accrual start dates, on/after maturity, or for zero-coupon flows.
+    """
+    if not cashflows or coupon_rate == Decimal(0):
+        return Decimal("0")
+
+    dc = DayCountConvention(day_count)
+    # Check if zero-coupon (all coupons 0)
+    if all(cf.coupon_amount == Decimal(0) for cf in cashflows):
+        return Decimal("0")
+
+    for cf in cashflows:
+        if cf.accrual_start <= settlement_date < cf.accrual_end:
+            if settlement_date == cf.accrual_start:
+                return Decimal("0")
+            notional = cf.remaining_notional + cf.principal_amount
+            alpha = year_fraction(cf.accrual_start, settlement_date, dc)
+            return notional * coupon_rate * alpha
+
+    return Decimal("0")
+
+
+def _period_times(
+    settlement_date: date,
+    future_flows: list[CashFlow],
+    frequency: Frequency,
+    day_count: DayCountConvention,
+) -> list[Decimal]:
+    """Compute compounding period exponents t_i (in periods of length 1/m) for future cash flows."""
+    if frequency == Frequency.ZERO:
+        return [year_fraction(settlement_date, cf.accrual_end, day_count) for cf in future_flows]
+
+    first = future_flows[0]
+    if settlement_date <= first.accrual_start:
+        # Settling prior to or on the start of the first future period (e.g. on a coupon date)
+        full_alpha = year_fraction(first.accrual_start, first.accrual_end, day_count)
+        if settlement_date == first.accrual_start:
+            f = Decimal("1")
+        else:
+            pre_alpha = year_fraction(settlement_date, first.accrual_start, day_count)
+            f = Decimal("1") + (pre_alpha / full_alpha if full_alpha > 0 else Decimal("0"))
+    else:
+        full_alpha = year_fraction(first.accrual_start, first.accrual_end, day_count)
+        rem_alpha = year_fraction(settlement_date, first.accrual_end, day_count)
+        f = rem_alpha / full_alpha if full_alpha > 0 else Decimal("1")
+
+    return [f + Decimal(idx) for idx in range(len(future_flows))]
+
+
+def price_from_yield(
+    settlement_date: date,
+    cashflows: list[CashFlow],
+    annual_yield: Decimal,
+    frequency: Frequency | int,
+    day_count: DayCountConvention | str,
+    coupon_rate: Decimal = Decimal("0"),
+    face_value: Decimal = Decimal("100"),
+) -> PriceResult:
+    """Price a bond from its annualized yield-to-maturity using street-convention discounting.
+
+    Formula:
+        P_dirty = sum_{i} CF_i / (1 + y / m)^{t_i}
+        P_clean = P_dirty - accrued_interest
+    where m is compounding periods per year (1 for zero-coupon) and t_i is in coupon periods.
+    """
+    freq = Frequency(frequency)
+    dc = DayCountConvention(day_count)
+    m = Decimal(1 if freq == Frequency.ZERO else freq.value)
+
+    if Decimal("1") + annual_yield / m <= Decimal("0"):
+        raise ValueError(f"Yield ({annual_yield}) cannot be <= -{m} (1 + y/m <= 0)")
+
+    future_flows = [cf for cf in cashflows if cf.payment_date > settlement_date]
+    if not future_flows:
+        return PriceResult(
+            dirty_price=Decimal("0"),
+            clean_price=Decimal("0"),
+            accrued_interest=Decimal("0"),
+            yield_to_maturity=annual_yield,
+        )
+
+    times = _period_times(settlement_date, future_flows, freq, dc)
+    base = Decimal("1") + annual_yield / m
+
+    dirty = Decimal("0")
+    for cf, t in zip(future_flows, times):
+        df = base ** (-t)
+        dirty += cf.total_amount * df
+
+    ai = accrued_interest(settlement_date, cashflows, coupon_rate, dc, face_value)
+    clean = dirty - ai
+    return PriceResult(
+        dirty_price=dirty,
+        clean_price=clean,
+        accrued_interest=ai,
+        yield_to_maturity=annual_yield,
+    )
