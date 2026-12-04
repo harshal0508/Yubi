@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 
 from bondengine.calendar import IndianHolidayCalendar
 from bondengine.cashflows import CashFlow
 from bondengine.daycount import DayCountConvention, year_fraction
+from bondengine.elasticity import ElasticityEstimate
 from bondengine.schedule import Frequency
 
 
@@ -20,6 +21,12 @@ class PriceResult:
     clean_price: Decimal
     accrued_interest: Decimal
     yield_to_maturity: Decimal | None = None
+    elasticity: ElasticityEstimate | None = None
+
+
+def with_elasticity(result: PriceResult, elasticity: ElasticityEstimate) -> PriceResult:
+    """Return a copy of PriceResult with an attached ElasticityEstimate."""
+    return replace(result, elasticity=elasticity)
 
 
 def resolve_settlement_date(
