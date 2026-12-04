@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
+from bondengine.calendar import IndianHolidayCalendar
 from bondengine.cashflows import CashFlow
 from bondengine.daycount import DayCountConvention, year_fraction
 from bondengine.schedule import Frequency
@@ -21,36 +22,65 @@ class PriceResult:
     yield_to_maturity: Decimal | None = None
 
 
+def resolve_settlement_date(
+    trade_date: date,
+    settlement_lag_days: int = 1,
+    cal: IndianHolidayCalendar | None = None,
+) -> date:
+    """Resolve settlement date from trade date using T+N business days."""
+    holiday_cal = cal if cal is not None else IndianHolidayCalendar()
+    return holiday_cal.add_business_days(trade_date, settlement_lag_days)
+
+
+def is_ex_coupon(
+    settlement_date: date,
+    cf: CashFlow,
+    ex_coupon_days: int = 0,
+) -> bool:
+    """Return True if settlement_date falls in the ex-coupon window before cf.payment_date."""
+    if ex_coupon_days <= 0:
+        return False
+    ex_date = cf.payment_date - timedelta(days=ex_coupon_days)
+    return ex_date <= settlement_date < cf.payment_date
+
+
 def accrued_interest(
     settlement_date: date,
     cashflows: list[CashFlow],
     coupon_rate: Decimal,
     day_count: DayCountConvention | str,
     face_value: Decimal = Decimal("100"),
-) -> Decimal:
+    ex_coupon_days: int = 0,
+    return_ex_flag: bool = False,
+) -> Decimal | tuple[Decimal, bool]:
     """Compute accrued interest on `settlement_date` using the active period's notional.
 
     Formula:
-        AI = notional * coupon_rate * year_fraction(accrual_start, settlement_date, day_count)
+        - Cum-coupon: AI = notional * coupon_rate * year_fraction(accrual_start, settlement_date, dc)
+        - Ex-coupon:  AI = -notional * coupon_rate * year_fraction(settlement_date, accrual_end, dc)
     Returns 0 on coupon/accrual start dates, on/after maturity, or for zero-coupon flows.
     """
     if not cashflows or coupon_rate == Decimal(0):
-        return Decimal("0")
+        return (Decimal("0"), False) if return_ex_flag else Decimal("0")
 
     dc = DayCountConvention(day_count)
-    # Check if zero-coupon (all coupons 0)
     if all(cf.coupon_amount == Decimal(0) for cf in cashflows):
-        return Decimal("0")
+        return (Decimal("0"), False) if return_ex_flag else Decimal("0")
 
     for cf in cashflows:
         if cf.accrual_start <= settlement_date < cf.accrual_end:
-            if settlement_date == cf.accrual_start:
-                return Decimal("0")
             notional = cf.remaining_notional + cf.principal_amount
+            if is_ex_coupon(settlement_date, cf, ex_coupon_days):
+                rem_alpha = year_fraction(settlement_date, cf.accrual_end, dc)
+                ai = -notional * coupon_rate * rem_alpha
+                return (ai, True) if return_ex_flag else ai
+            if settlement_date == cf.accrual_start:
+                return (Decimal("0"), False) if return_ex_flag else Decimal("0")
             alpha = year_fraction(cf.accrual_start, settlement_date, dc)
-            return notional * coupon_rate * alpha
+            ai = notional * coupon_rate * alpha
+            return (ai, False) if return_ex_flag else ai
 
-    return Decimal("0")
+    return (Decimal("0"), False) if return_ex_flag else Decimal("0")
 
 
 def _period_times(
@@ -88,6 +118,7 @@ def price_from_yield(
     day_count: DayCountConvention | str,
     coupon_rate: Decimal = Decimal("0"),
     face_value: Decimal = Decimal("100"),
+    ex_coupon_days: int = 0,
 ) -> PriceResult:
     """Price a bond from its annualized yield-to-maturity using street-convention discounting.
 
@@ -112,15 +143,25 @@ def price_from_yield(
             yield_to_maturity=annual_yield,
         )
 
+    ai, ex_flag = accrued_interest(
+        settlement_date,
+        cashflows,
+        coupon_rate,
+        dc,
+        face_value,
+        ex_coupon_days=ex_coupon_days,
+        return_ex_flag=True,
+    )
+
     times = _period_times(settlement_date, future_flows, freq, dc)
     base = Decimal("1") + annual_yield / m
 
     dirty = Decimal("0")
-    for cf, t in zip(future_flows, times):
+    for idx, (cf, t) in enumerate(zip(future_flows, times)):
+        amount = cf.principal_amount if (idx == 0 and ex_flag) else cf.total_amount
         df = base ** (-t)
-        dirty += cf.total_amount * df
+        dirty += amount * df
 
-    ai = accrued_interest(settlement_date, cashflows, coupon_rate, dc, face_value)
     clean = dirty - ai
     return PriceResult(
         dirty_price=dirty,
