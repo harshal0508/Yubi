@@ -1,6 +1,6 @@
 PYTHON ?= python3
 
-.PHONY: run test bench
+.PHONY: run test bench ui
 
 run:
 	PYTHONPATH=src $(PYTHON) -m bondengine
@@ -10,3 +10,6 @@ test:
 
 bench:
 	PYTHONPATH=src $(PYTHON) -m bondengine.bench
+
+ui:
+	PYTHONPATH=src $(PYTHON) -m bondengine.ui
