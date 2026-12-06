@@ -2,7 +2,7 @@
 **Candidate Name:** Harshal  
 **Institution & Roll Identifier:** VIT Bhopal University | 23BAI10895  
 **GitHub Repository Link:** https://github.com/harshal0508/Yubi   
-**Target Commit Hash:** 63d132891e9d33343a8b83a9b9363e0b11eeb02c 
+**Target Commit Hash:** Frozen `main` HEAD (tag: `submission`)
 
 ## 1. Problem Definition
 Institutional fixed-income platforms require deterministic valuation across heterogeneous term sheets—day-count conventions, business-day rolls, stubs, amortization, embedded options, yield curves, and investor demand sensitivity—while sustaining high batch throughput without floating-point rounding drift.
