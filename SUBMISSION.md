@@ -1,7 +1,7 @@
 **Submission Header:** Problem 1 – High-Precision Bond Pricing Engine  
 **Candidate Name:** Harshal  
-**Institution & Roll Identifier:** [College Name | Roll Number]  
-**GitHub Repository Link:** [Public GitHub Repository URL]  
+**Institution & Roll Identifier:** VIT Bhopal University | 23BAI10895  
+**GitHub Repository Link:** [https://github.com/harshal0508/Yubi]   
 **Target Commit Hash:** Tag `submission` (`git rev-parse submission`)  
 
 ## 1. Problem Definition
